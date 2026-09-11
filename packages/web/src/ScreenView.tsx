@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { decodeViewerFrame } from '@nebula/shared';
 import { ApiError, DevicePlatform, NebulaClient, toErrorMessage } from '@nebula/client';
 import { interpretGesture, toDevicePoint, ScreenSize } from './coordinates';
@@ -11,6 +11,8 @@ interface ScreenViewProps {
   readonly deviceName: string;
   readonly platform: DevicePlatform;
   readonly occupantId: string;
+  /** 사용 종료 요청 진행 중 — 버튼 중복 클릭 차단 */
+  readonly isReleasing: boolean;
   readonly onError: (message: string) => void;
   /** 점유가 서버에서 무효(403 등)로 판명됐을 때 — 세션 정리용 */
   readonly onOccupationLost: () => void;
@@ -56,6 +58,26 @@ const STREAM_TERMINAL_CLOSE_MESSAGES: Record<number, string> = {
   4429: '연결 시도 과다 — 잠시 후 다시 시도하세요',
 };
 
+/**
+ * 스트림 표시 상태 — 실제 프레임 기준.
+ * "연결 중"만 무한히 보여주면 미지원 브라우저·복구 불가 상황을 사용자가 구분할 수 없다
+ */
+export type StreamState = 'unsupported' | 'connecting' | 'live' | 'failed';
+
+const STREAM_STATE_LABEL: Record<StreamState, string> = {
+  unsupported: '미지원 브라우저',
+  connecting: '연결 중…',
+  live: '실시간',
+  failed: '연결 실패',
+};
+
+const STREAM_STATE_CLASS: Record<StreamState, string> = {
+  unsupported: 'failed',
+  connecting: 'waiting',
+  live: 'live',
+  failed: 'failed',
+};
+
 /** 서버가 점유를 인정하지 않는 종료 — 세션(occupantId)을 들고 있어도 무의미 */
 const STREAM_OCCUPATION_LOST_CODES = new Set([4403, 4408]);
 
@@ -84,6 +106,34 @@ function toChunkType(isKey: boolean): EncodedVideoChunkType {
 function frameDisplay(hasFrame: boolean): 'block' | 'none' {
   if (hasFrame) return 'block';
   return 'none';
+}
+
+/** 스트림 상태별 다음 행동 안내 — "연결 중"만 두면 무엇을 기다리는지 알 수 없다 */
+const STREAM_HINT: Record<StreamState, string> = {
+  unsupported: 'WebCodecs를 지원하는 브라우저(Chrome·Edge)에서 열어주세요',
+  connecting: '러너 준비·첫 프레임 대기 중입니다 — 잠시 후 자동으로 표시됩니다',
+  live: '',
+  failed: '아래 상태 메시지를 확인하세요 — 다시 사용 시작하면 복구됩니다',
+};
+
+function streamHint(state: StreamState): string {
+  return STREAM_HINT[state];
+}
+
+/** iOS는 하드웨어 back이 없어 왼쪽 엣지 스와이프로 대체 */
+function backHint(platform: DevicePlatform): string {
+  if (platform === 'android') return '하드웨어 back 버튼';
+  return '왼쪽 엣지 스와이프 (iOS는 하드웨어 back 없음)';
+}
+
+function releaseLabel(isReleasing: boolean): string {
+  if (isReleasing) return '종료하는 중…';
+  return '사용 종료';
+}
+
+function sendLabel(isSending: boolean): string {
+  if (isSending) return '전송 중…';
+  return '입력';
 }
 
 /** H.264 Annex-B 스트림용 WebCodecs 디코더 — 키프레임 대기 후 기동, 오류 시 다음 키프레임까지 리셋 */
@@ -187,11 +237,17 @@ export function ScreenView({
   deviceName,
   platform,
   occupantId,
+  isReleasing,
   onError,
   onOccupationLost,
   onRelease,
 }: ScreenViewProps) {
   const [hasFrame, setHasFrame] = useState(false);
+  /** 스트림 상태 — 프레임 수신 여부와 종료 사유를 함께 반영 */
+  const [streamState, setStreamState] = useState<StreamState>('connecting');
+  /** 전송 중 중복 입력 방지 */
+  const [isSending, setIsSending] = useState(false);
+  const textFieldId = useId();
   /** 탭 좌표 환산용 pt 크기 — H.264 프레임은 px 단위라 점유 직후 스크린샷 1회로 확보 */
   const [screenPt, setScreenPt] = useState<ScreenSize | null>(null);
   const [text, setText] = useState('');
@@ -240,11 +296,13 @@ export function ScreenView({
   // 스트림 수신
   useEffect(() => {
     if (typeof VideoDecoder === 'undefined') {
-      onError('이 브라우저는 WebCodecs를 지원하지 않아 미러링을 표시할 수 없습니다');
+      setStreamState('unsupported');
+      onError('이 브라우저는 WebCodecs를 지원하지 않아 미러링을 표시할 수 없습니다 (Chrome·Edge 권장)');
       return;
     }
     const streamUrl = toStreamUrl(serverUrl, deviceId, token, occupantId);
     if (!streamUrl) {
+      setStreamState('failed');
       onError('서버 주소 형식 오류 — 스트림 연결 불가');
       return;
     }
@@ -262,6 +320,7 @@ export function ScreenView({
           // fps·표시 여부는 실제 디코드 기준 — 수신 기준이면 "fps는 도는데 검은 화면"을 못 알아챔
           frameCountRef.current += 1;
           setHasFrame(true);
+          setStreamState('live');
         },
         (message) => {
           if (isActive) onError(message);
@@ -288,8 +347,10 @@ export function ScreenView({
         if (!isActive) return;
         // 굳은 마지막 프레임을 실시간 화면으로 오인하지 않게 즉시 연결 중 표시로 전환
         setHasFrame(false);
+        setStreamState('connecting');
         const outcome = streamCloseOutcome(event.code);
         if (outcome) {
+          setStreamState('failed');
           onError(outcome.message);
           // 만료(4408)·비점유자(4403)는 세션이 무효 — 들고 있어봐야 모든 요청이 403
           if (outcome.isOccupationLost) onOccupationLost();
@@ -414,39 +475,40 @@ export function ScreenView({
   }, [api, platform, deviceId, occupantId, screenPt, handleActionError]);
 
   const handleType = useCallback(() => {
-    if (text.length === 0) return;
+    if (text.length === 0 || isSending) return;
+    setIsSending(true);
     api
       .typeText({ deviceId, occupantId }, text)
+      // 성공 시에만 비운다 — 실패 텍스트를 지우면 사용자가 다시 타이핑해야 함
       .then(() => setText(''))
-      .catch((error: unknown) => handleActionError('입력 실패', error));
-  }, [api, deviceId, occupantId, text, handleActionError]);
+      .catch((error: unknown) => handleActionError('입력 실패', error))
+      .finally(() => setIsSending(false));
+  }, [api, deviceId, occupantId, text, isSending, handleActionError]);
 
   return (
     <div className="screen-panel">
       <div className="screen-toolbar">
-        <span className="dot green" />
         <span className="device-name">{deviceName}</span>
+        <span className={`stream-state ${STREAM_STATE_CLASS[streamState]}`}>
+          {STREAM_STATE_LABEL[streamState]}
+        </span>
         {hasFrame && <span className="fps-badge">{fps} fps</span>}
         <span className="spacer" />
-        <button
-          className="btn"
-          onClick={handleBack}
-          title={platform === 'android' ? '하드웨어 back' : '왼쪽 엣지 스와이프'}
-        >
+        <button className="btn" onClick={handleBack} title={backHint(platform)}>
           ← 뒤로
         </button>
         <button className="btn" onClick={handleHome}>
           ⌂ 홈
         </button>
-        <button className="btn danger" onClick={onRelease}>
-          해제
+        <button className="btn danger" disabled={isReleasing} onClick={onRelease}>
+          {releaseLabel(isReleasing)}
         </button>
       </div>
 
       {!hasFrame && (
-        <div className="placeholder">
-          <div className="big">스트림 연결 중…</div>
-          <div>러너 준비·첫 프레임 대기</div>
+        <div className="placeholder stream-placeholder">
+          <div className="big">{STREAM_STATE_LABEL[streamState]}</div>
+          <div>{streamHint(streamState)}</div>
         </div>
       )}
       <div className="phone-frame" style={{ display: frameDisplay(hasFrame) }}>
@@ -459,17 +521,25 @@ export function ScreenView({
       </div>
 
       <div className="type-row">
+        <label className="sr-only" htmlFor={textFieldId}>
+          기기로 보낼 텍스트
+        </label>
         <input
+          id={textFieldId}
           className="input"
           value={text}
+          disabled={isSending}
           onChange={(event) => setText(event.target.value)}
           placeholder="텍스트 입력 (기기에서 키보드 포커스 필요)"
           onKeyDown={(event) => {
-            if (event.key === 'Enter') handleType();
+            // 한글 조합 중 Enter는 조합 확정이지 전송이 아님 (조합 중 전송하면 글자가 잘림)
+            if (event.nativeEvent.isComposing) return;
+            if (event.key !== 'Enter') return;
+            handleType();
           }}
         />
-        <button className="btn primary" onClick={handleType}>
-          입력
+        <button className="btn primary" disabled={isSending} onClick={handleType}>
+          {sendLabel(isSending)}
         </button>
       </div>
     </div>

@@ -17,12 +17,33 @@
   --red: #f04452;
   --radius: 20px;
   --radius-sm: 12px;
+  /* 터치·클릭 타깃 최소 높이 (제품 목표 44px — WCAG 2.2 최소 24px보다 보수적) */
+  --tap: 44px;
   --shadow: 0 1px 4px rgba(2, 32, 71, 0.05), 0 8px 24px rgba(2, 32, 71, 0.06);
 }
 
 * { box-sizing: border-box; }
 
 html, body, #root { height: 100%; }
+
+/* 시각적으로는 숨기되 스크린리더에는 읽히는 라벨 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 포커스 가시성 — 키보드 탐색 시 현재 위치를 항상 볼 수 있어야 함 */
+:where(button, input, a, [tabindex]):focus-visible {
+  outline: 2.5px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
 
 body {
   margin: 0;
@@ -83,12 +104,17 @@ body {
 .main {
   flex: 1;
   display: flex;
-  align-items: center;
+  /* flex-start + 자식 margin:auto — align-items:center는 넘칠 때 위쪽이 잘려 스크롤로 못 닿음 */
+  align-items: flex-start;
   justify-content: center;
   padding: 24px;
   min-width: 0;
+  min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
 }
+/* 여백이 남을 땐 가운데, 넘칠 땐 위에서부터 (양방향 안전 정렬) */
+.main > * { margin: auto; }
 
 /* ── 기기 카드 ─────────────────────────────── */
 .device-card {
@@ -105,6 +131,8 @@ body {
 .device-card .name { font-weight: 700; font-size: 16px; letter-spacing: -0.2px; }
 .device-card .meta { color: var(--muted); font-size: 13px; margin: 4px 0 12px; }
 .device-card .badges { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+.device-card .btn { width: 100%; }
+.device-card .field-hint { text-align: center; }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 .dot.green { background: var(--green); }
@@ -119,8 +147,11 @@ body {
   background: var(--bg);
   color: var(--text-2);
 }
-.badge.ready { background: var(--green-soft); color: #00a35e; }
-.badge.occupied { background: var(--amber-soft); color: #d97706; }
+.badge.status-available { background: var(--green-soft); color: #00a35e; }
+.badge.status-mine { background: var(--blue-soft); color: var(--blue-dark); }
+.badge.status-in_use { background: var(--amber-soft); color: #d97706; }
+.badge.status-preparing { background: var(--amber-soft); color: #d97706; }
+.badge.status-offline { background: var(--bg); color: var(--muted); }
 
 /* ── 버튼·입력 ─────────────────────────────── */
 .btn {
@@ -128,6 +159,7 @@ body {
   font-size: 14px;
   font-weight: 700;
   padding: 9px 18px;
+  min-height: var(--tap);
   border-radius: var(--radius-sm);
   border: none;
   background: var(--bg);
@@ -156,6 +188,7 @@ body {
   font-size: 14px;
   width: 100%;
   padding: 11px 14px;
+  min-height: var(--tap);
   border-radius: var(--radius-sm);
   border: 1.5px solid var(--line);
   background: var(--bg);
@@ -163,6 +196,14 @@ body {
   transition: border-color 0.15s, background 0.15s;
 }
 .input::placeholder { color: #b0b8c1; }
+.input.invalid { border-color: var(--red); background: #fff7f8; }
+.field-error {
+  margin: 6px 2px 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--red);
+}
+.field-hint { margin: 6px 2px 0; font-size: 12.5px; color: var(--muted); }
 .input:focus { outline: none; border-color: var(--blue); background: var(--card); }
 
 /* ── 설정 패널 ─────────────────────────────── */
@@ -189,7 +230,11 @@ body {
   border-radius: 50%;
   background: #c4c9ce;
 }
-.conn-dot.on { background: var(--green, #2fbf71); }
+.conn-dot.on { background: var(--green); }
+/* 연결 시도 중 — 성공 전에 초록을 켜면 오탐 (요청 성공 전까지 노랑) */
+.conn-dot.pending { background: var(--amber); }
+.conn-dot.error { background: var(--red); }
+.conn-label { font-size: 12px; font-weight: 600; color: var(--text-2); }
 .settings .btn {
   width: 100%;
   margin-top: 6px;
@@ -211,6 +256,18 @@ body {
 }
 .screen-toolbar .device-name { font-weight: 700; font-size: 15px; }
 .screen-toolbar .spacer { flex: 1; }
+.stream-state {
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: var(--bg);
+  color: var(--text-2);
+}
+.stream-state.live { background: var(--green-soft); color: #00a35e; }
+.stream-state.waiting { background: var(--amber-soft); color: #d97706; }
+.stream-state.failed { background: #fdecee; color: var(--red); }
+
 .fps-badge {
   font-size: 12px;
   font-weight: 700;
@@ -254,6 +311,7 @@ body {
 .type-row .input { flex: 1; background: var(--card); }
 
 .placeholder { color: var(--muted); text-align: center; }
+.stream-placeholder { padding: 48px 16px; }
 .placeholder .big {
   font-size: 18px;
   font-weight: 700;
@@ -263,10 +321,55 @@ body {
 }
 
 .status-line {
-  min-height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
   font-size: 13px;
   font-weight: 500;
-  color: var(--red);
+  color: var(--text-2);
   padding: 4px 28px 8px;
   flex-shrink: 0;
+}
+/* 연결 상태(중립)와 작업 오류(경고)는 색으로 구분 — 전부 빨강이면 오류가 묻힘 */
+.status-line .notice.error { color: var(--red); font-weight: 600; }
+.status-line .notice.info { color: var(--text-2); }
+.status-line .sep { color: #d1d6db; }
+
+/* 목록 상태 — 갱신 실패로 옛 목록을 보여주는 중임을 명시 */
+.list-state { font-size: 12.5px; color: var(--muted); margin: 0 2px 10px; }
+.list-state.stale { color: #d97706; font-weight: 600; }
+
+/* ── 반응형 ───────────────────────────────── */
+@media (max-width: 1024px) {
+  /* 좁은 화면에서는 위아래 배치 — 340px 고정 사이드바가 화면을 다 먹는 것 방지 */
+  .body { flex-direction: column; overflow: auto; }
+  .sidebar {
+    width: 100%;
+    padding: 16px 16px 0;
+    max-height: 45vh;
+  }
+  .main {
+    padding: 16px;
+    overflow: visible;
+  }
+  .phone-frame canvas { max-height: 60vh; }
+}
+
+@media (max-width: 600px) {
+  .header { padding: 0 16px; height: 52px; }
+  .header .tagline { display: none; }
+  .status-line { padding: 4px 16px 8px; }
+  .screen-toolbar { flex-wrap: wrap; }
+}
+
+/* 세로가 짧은 창 — 화면 캔버스가 도구 막대를 밀어내지 않게 */
+@media (max-height: 720px) {
+  .phone-frame canvas { max-height: 58vh; }
+}
+
+/* 모션 최소화 설정 존중 */
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+  .btn:active:not(:disabled) { transform: none; }
 }

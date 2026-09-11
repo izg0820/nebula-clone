@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError, NebulaClient, PublicDevice, toErrorMessage } from '@nebula/client';
 import { DeviceCard } from './DeviceCard';
+import { DeviceListState } from './DeviceListState';
 import { ScreenView } from './ScreenView';
 import { SettingsPanel } from './SettingsPanel';
+import { StatusLine } from './StatusLine';
 import { parseIntervalEnv } from './env';
+import { ConnectionState, Notice } from './status.types';
 import { useOccupationKeepalive } from './useOccupationKeepalive';
 
 const DEVICE_POLL_INTERVAL_MS = parseIntervalEnv(
@@ -42,12 +45,22 @@ export function App() {
   // 적용된(연결된) 설정 — 입력 필드는 SettingsPanel의 draft, "연결" 클릭 시에만 여기로 커밋
   const [serverUrl, setServerUrl] = useState(loadStored('serverUrl') || DEFAULT_SERVER_URL);
   const [token, setToken] = useState(loadStored('token'));
-  const [isConnected, setIsConnected] = useState(false);
+  // 연결 시도와 연결 성공을 구분 — 첫 목록 응답 전에는 connecting (초록 표시 오탐 방지)
+  const [connectionState, setConnectionState] = useState<ConnectionState>('idle');
+  const [connectionNotice, setConnectionNotice] = useState('');
+  // 작업 알림은 폴링과 수명이 다르다 — 5초 폴링이 점유 실패·만료 안내를 지우면 안 됨
+  const [actionNotice, setActionNotice] = useState<Notice | null>(null);
   const [devices, setDevices] = useState<PublicDevice[]>([]);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const [isListStale, setIsListStale] = useState(false);
   const [occupation, setOccupation] = useState<Occupation | null>(loadStoredOccupation);
-  const [status, setStatus] = useState('');
+  /** 요청 중인 기기 — 연속 클릭으로 점유 요청이 중복 발사되는 것 차단 */
+  const [pendingDeviceId, setPendingDeviceId] = useState<string | null>(null);
 
   const api = useMemo(() => new NebulaClient({ baseUrl: serverUrl, token }), [serverUrl, token]);
+  const isConnecting = connectionState === 'connecting';
+  const isConnected = connectionState === 'connected';
+  const isPolling = isConnecting || isConnected;
 
   useEffect(() => {
     if (occupation) {
@@ -57,39 +70,56 @@ export function App() {
     localStorage.removeItem('occupation');
   }, [occupation]);
 
+  const showError = useCallback((message: string) => {
+    setActionNotice({ message, tone: 'error' });
+  }, []);
+
   const handleConnect = useCallback((nextServerUrl: string, nextToken: string) => {
-    if (nextToken.length < MIN_TOKEN_LENGTH) {
-      setStatus(`토큰은 ${MIN_TOKEN_LENGTH}자 이상이어야 합니다`);
-      return;
-    }
     localStorage.setItem('serverUrl', nextServerUrl);
     localStorage.setItem('token', nextToken);
     setServerUrl(nextServerUrl);
     setToken(nextToken);
-    setIsConnected(true);
-    setStatus('연결 중…');
+    setDevices([]);
+    setHasLoadedOnce(false);
+    setIsListStale(false);
+    setActionNotice(null);
+    setConnectionState('connecting');
+    setConnectionNotice('연결 중…');
   }, []);
 
   const handleDisconnect = useCallback(() => {
-    setIsConnected(false);
+    setConnectionState('idle');
     setDevices([]);
-    setStatus('연결 해제됨');
+    setHasLoadedOnce(false);
+    setIsListStale(false);
+    // 연결 해제는 서버 연결만 끊는다 — 점유 세션은 그대로 남아 재연결 시 이어진다
+    setConnectionNotice('연결 해제됨 (점유 세션은 유지됨)');
   }, []);
 
   // 기기 목록 폴링 — "연결" 상태일 때만 (자동 연결 안 함 — 명시적 버튼 필요)
   useEffect(() => {
-    if (!isConnected) return;
+    if (!isPolling) return;
     let isActive = true;
 
     async function poll(): Promise<void> {
       try {
         const list = await api.listDevices();
-        if (isActive) {
-          setDevices(list);
-          setStatus(`연결됨 · ${serverUrl}`);
-        }
+        if (!isActive) return;
+        setDevices(list);
+        setHasLoadedOnce(true);
+        setIsListStale(false);
+        // 첫 성공 응답에서만 연결됨으로 승격 — 요청 성공 전 초록 표시는 오탐
+        setConnectionState('connected');
+        setConnectionNotice(`연결됨 · ${serverUrl}`);
       } catch (error) {
-        if (isActive) setStatus(`연결 실패: ${(error as Error).message} — 주소·토큰 확인 후 다시 연결`);
+        if (!isActive) return;
+        // 이미 목록을 받아본 뒤라면 연결을 끊지 않고 "갱신 실패(옛 목록)"로만 표시
+        setIsListStale(true);
+        setConnectionState((current) => {
+          if (current === 'connected') return 'connected';
+          return 'error';
+        });
+        setConnectionNotice(`연결 실패: ${toErrorMessage(error)} — 주소·토큰 확인 후 다시 연결`);
       }
     }
     void poll();
@@ -98,19 +128,22 @@ export function App() {
       isActive = false;
       clearInterval(timer);
     };
-  }, [api, isConnected, serverUrl]);
+  }, [api, isPolling, serverUrl]);
 
   const handleOccupy = useCallback(
     (deviceId: string) => {
+      if (pendingDeviceId) return;
+      setPendingDeviceId(deviceId);
       api
         .occupy({ deviceId })
         .then((result) => {
           setOccupation({ deviceId: result.device.id, occupantId: result.occupantId });
-          setStatus('');
+          setActionNotice(null);
         })
-        .catch((error: Error) => setStatus(`점유 실패: ${error.message}`));
+        .catch((error: unknown) => showError(`사용 시작 실패: ${toErrorMessage(error)}`))
+        .finally(() => setPendingDeviceId(null));
     },
-    [api],
+    [api, pendingDeviceId, showError],
   );
 
   // 안정 identity 필수 — 인라인 함수면 5초 폴링 리렌더마다 ScreenView의 effect가 재실행되어
@@ -118,15 +151,16 @@ export function App() {
   const handleOccupationLost = useCallback(() => setOccupation(null), []);
 
   // 점유 sliding TTL 유지 — 30초마다 keepalive (연결 상태에서만; 활동 없으면 서버가 10분 후 회수)
-  useOccupationKeepalive(api, isConnected ? occupation : null, handleOccupationLost, setStatus);
+  useOccupationKeepalive(api, isConnected ? occupation : null, handleOccupationLost, showError);
 
   const handleRelease = useCallback(() => {
-    if (!occupation) return;
+    if (!occupation || pendingDeviceId) return;
+    setPendingDeviceId(occupation.deviceId);
     api
       .release(occupation.deviceId, occupation.occupantId)
       .then(() => {
         setOccupation(null);
-        setStatus('');
+        setActionNotice(null);
       })
       .catch((error: unknown) => {
         // 서버가 점유를 모르는 경우만 세션 폐기 — 403(불일치)·404(기기 없음)·
@@ -136,12 +170,13 @@ export function App() {
           (error.status === 403 || error.status === 404 || error.status === 409)
         ) {
           setOccupation(null);
-          setStatus('점유가 이미 무효라 세션을 정리했습니다');
+          setActionNotice({ message: '점유가 이미 무효라 세션을 정리했습니다', tone: 'info' });
           return;
         }
-        setStatus(`해제 실패 — 세션 유지됨, 다시 시도하세요: ${toErrorMessage(error)}`);
-      });
-  }, [api, occupation]);
+        showError(`사용 종료 실패 — 세션 유지됨, 다시 시도하세요: ${toErrorMessage(error)}`);
+      })
+      .finally(() => setPendingDeviceId(null));
+  }, [api, occupation, pendingDeviceId, showError]);
 
   const occupiedDevice = devices.find((device) => device.id === occupation?.deviceId);
 
@@ -157,19 +192,21 @@ export function App() {
       <div className="body">
         <aside className="sidebar">
           <div className="device-list">
-            <div className="section-title">기기 ({devices.length})</div>
-            {!isConnected && (
-              <p className="placeholder">아래 &lsquo;연결&rsquo; 버튼을 누르면 기기 목록이 표시됩니다</p>
-            )}
-            {isConnected && devices.length === 0 && (
-              <p className="placeholder">등록된 기기 없음 — Agent 연결 대기</p>
-            )}
+            <h2 className="section-title">기기 ({devices.length})</h2>
+            <DeviceListState
+              connectionState={connectionState}
+              hasLoadedOnce={hasLoadedOnce}
+              isStale={isListStale}
+              deviceCount={devices.length}
+            />
             {devices.map((device) => (
               <DeviceCard
                 key={device.id}
                 device={device}
                 isMine={occupation?.deviceId === device.id}
                 hasOtherOccupation={occupation !== null && occupation.deviceId !== device.id}
+                isBusy={pendingDeviceId === device.id}
+                isLocked={pendingDeviceId !== null && pendingDeviceId !== device.id}
                 onOccupy={handleOccupy}
                 onRelease={handleRelease}
               />
@@ -178,14 +215,15 @@ export function App() {
           <SettingsPanel
             initialServerUrl={serverUrl}
             initialToken={token}
-            isConnected={isConnected}
+            connectionState={connectionState}
+            minTokenLength={MIN_TOKEN_LENGTH}
             onConnect={handleConnect}
             onDisconnect={handleDisconnect}
           />
         </aside>
 
         <main className="main">
-          {isConnected && occupation && (
+          {isPolling && occupation && (
             <ScreenView
               key={occupation.deviceId}
               api={api}
@@ -195,27 +233,28 @@ export function App() {
               deviceName={occupiedDevice?.name ?? occupation.deviceId}
               platform={occupiedDevice?.platform ?? 'ios'}
               occupantId={occupation.occupantId}
-              onError={setStatus}
+              isReleasing={pendingDeviceId === occupation.deviceId}
+              onError={showError}
               onOccupationLost={handleOccupationLost}
               onRelease={handleRelease}
             />
           )}
-          {!isConnected && (
+          {!isPolling && (
             <div className="placeholder">
               <div className="big">서버에 연결하세요</div>
               <div>왼쪽 &lsquo;연결 설정&rsquo;에서 주소·토큰 입력 후 &lsquo;연결&rsquo;을 누르세요</div>
             </div>
           )}
-          {isConnected && !occupation && (
+          {isPolling && !occupation && (
             <div className="placeholder">
-              <div className="big">기기를 점유하면 화면이 여기 표시됩니다</div>
-              <div>왼쪽 목록에서 초록 도트(controller ready) 기기를 점유하세요</div>
+              <div className="big">기기를 선택하면 화면이 여기 표시됩니다</div>
+              <div>왼쪽 목록에서 &lsquo;사용 시작&rsquo;을 누르세요 — 사용 중에는 그 기기를 혼자 씁니다</div>
             </div>
           )}
         </main>
       </div>
 
-      <div className="status-line">{status}</div>
+      <StatusLine connectionNotice={connectionNotice} actionNotice={actionNotice} />
     </div>
   );
 }
