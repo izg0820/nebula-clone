@@ -20,8 +20,7 @@ iOS·Android 실기기를 웹 브라우저와 CLI에서 원격으로 조작하�
 - macOS, Node.js 24 이상, pnpm
 - iOS: Xcode 전체 설치, XcodeGen, `iproxy`, 서명용 Apple ID
 - iPhone: 개발자 모드 활성화, Mac 신뢰, 러너 설치 중 잠금 해제. 미러링은 USB 연결 필요
-- Android: JDK 17 이상, Android SDK, adb
-- Android 기기: USB 디버깅 활성화, Mac 연결 허용
+- Android: JDK 17 이상, Android SDK, adb, USB 디버깅을 허용한 기기
 - 웹 콘솔: WebCodecs의 H.264 디코딩을 지원하는 브라우저
 
 ### 환경 설정
@@ -36,12 +35,14 @@ cp packages/agent/.env.example packages/agent/.env
 
 `openssl rand -hex 32`를 두 번 실행해 서로 다른 토큰을 생성하고 다음 값을 설정합니다.
 
-| 파일 | 설정 | 값 |
-|---|---|---|
-| `packages/server/.env` | `NEBULA_CLIENT_TOKEN` | 웹·CLI용 토큰 |
-| `packages/server/.env` | `NEBULA_AGENT_TOKEN` | Agent용 토큰 |
-| `packages/agent/.env` | `NEBULA_AGENT_TOKEN` | 서버의 Agent 토큰과 동일한 값 |
-| `packages/agent/.env` | `NEBULA_SERVER_URL` | 기본 `ws://localhost:3000/agent` |
+
+| 파일                     | 설정                    | 값                              |
+| ---------------------- | --------------------- | ------------------------------ |
+| `packages/server/.env` | `NEBULA_CLIENT_TOKEN` | 웹·CLI용 토큰                      |
+| `packages/server/.env` | `NEBULA_AGENT_TOKEN`  | Agent용 토큰                      |
+| `packages/agent/.env`  | `NEBULA_AGENT_TOKEN`  | 서버의 Agent 토큰과 동일한 값            |
+| `packages/agent/.env`  | `NEBULA_SERVER_URL`   | 기본 `ws://localhost:3000/agent` |
+
 
 토큰은 각각 24자 이상이어야 합니다. 예제의 `change-me` 값은 기동 시 거부됩니다.
 추가 설정은 [서버 환경 변수](./packages/server/.env.example)와
@@ -93,9 +94,8 @@ bash scripts/build-android.sh
 pnpm dev
 ```
 
-Android 기기를 연결하면 Agent가 발견·제어·미러링을 자동으로 활성화합니다. iOS 없이
-Android만 운영할 때는 `packages/agent/.env`에 `NEBULA_XCODEBUILD_ENABLED=false`를 설정해
-iOS 도구 검사를 생략합니다.
+adb가 있으면 Android 발견·제어·미러링이 자동 활성화됩니다. Android만 사용할 때는
+`packages/agent/.env`에 `NEBULA_XCODEBUILD_ENABLED=false`를 설정해 iOS 도구 검사를 생략합니다.
 지원 범위와 연결 진단은 [Android 안내](./android-controller/README.md)를 참고하세요.
 
 ### 웹 콘솔 접속
@@ -139,17 +139,19 @@ Agent가 서버로 연결한 WebSocket 터널을 통해 명령과 미러링 데�
 서버가 NAT 뒤의 Agent로 직접 접속할 필요가 없습니다. iOS와 Android 컨트롤러는
 동일한 HTTP 계약을 사용하며, 클라이언트 요청의 결과는 Agent와 서버를 거쳐 반환됩니다.
 
-| 경로 | 역할 |
-|---|---|
-| `packages/server` | NestJS API, SQLite 기기·점유 저장소, WS 터널·릴레이 |
-| `packages/agent` | Mac에서 기기 발견, 컨트롤러와 미러링 프로세스 관리 |
-| `packages/web` | React 웹 콘솔, WebCodecs H.264 디코딩 |
-| `packages/client` | OpenAPI 생성 타입과 fetch 기반 SDK |
-| `packages/cli` | SDK를 사용하는 CLI |
-| `packages/shared` | 공용 프로토콜·타입·프레임 코덱 |
-| `controller-ios` | Swift/XCUITest 기기 제어 러너 |
-| `mirror-helper` | macOS 캡처 장치와 VideoToolbox를 이용한 iOS 미러링 |
-| `android-controller` | Kotlin 제어 러너와 MediaCodec 미러링 데몬 |
+
+| 경로                   | 역할                                      |
+| -------------------- | --------------------------------------- |
+| `packages/server`    | NestJS API, SQLite 기기·점유 저장소, WS 터널·릴레이 |
+| `packages/agent`     | Mac에서 기기 발견, 컨트롤러와 미러링 프로세스 관리          |
+| `packages/web`       | React 웹 콘솔, WebCodecs H.264 디코딩         |
+| `packages/client`    | OpenAPI 생성 타입과 fetch 기반 SDK             |
+| `packages/cli`       | SDK를 사용하는 CLI                           |
+| `packages/shared`    | 공용 프로토콜·타입·프레임 코덱                       |
+| `controller-ios`     | Swift/XCUITest 기기 제어 러너                 |
+| `mirror-helper`      | macOS 캡처 장치와 VideoToolbox를 이용한 iOS 미러링  |
+| `android-controller` | Kotlin 제어 러너와 MediaCodec 미러링 데몬         |
+
 
 점유 TTL은 점유·명령·keepalive 요청으로 갱신됩니다. Agent 하트비트와 미러링 시청은
 갱신하지 않습니다. 웹 keepalive도 사용자 입력이 30분 동안 없으면 중단됩니다.
@@ -157,13 +159,15 @@ Agent가 서버로 연결한 WebSocket 터널을 통해 명령과 미러링 데�
 
 ## 개발 명령
 
-| 명령 | 설명 |
-|---|---|
-| `pnpm build` | 워크스페이스 패키지 빌드 |
-| `pnpm test` | 워크스페이스 테스트 |
-| `pnpm affected` | 변경 영향이 있는 패키지 빌드·테스트 |
-| `pnpm graph` | 패키지 의존성 그래프 |
-| `pnpm openapi` | 서버 OpenAPI와 클라이언트 타입 재생성 |
+
+| 명령              | 설명                       |
+| --------------- | ------------------------ |
+| `pnpm build`    | 워크스페이스 패키지 빌드            |
+| `pnpm test`     | 워크스페이스 테스트               |
+| `pnpm affected` | 변경 영향이 있는 패키지 빌드·테스트     |
+| `pnpm graph`    | 패키지 의존성 그래프              |
+| `pnpm openapi`  | 서버 OpenAPI와 클라이언트 타입 재생성 |
+
 
 서버 API 변경 후에는 `pnpm openapi`로 생성물을 갱신합니다.
 [OpenAPI 스펙](./packages/server/openapi.json)은 저장소에 포함됩니다.
@@ -188,11 +192,12 @@ scripts/daemon.sh uninstall
 ## 지원 범위와 제약
 
 - 실기기 확인 범위는 iPhone 14 Pro Max(iOS 26.6.1), ZFold8(Android 17)입니다.
-  다른 기기·OS 조합은 미검증입니다.
+다른 기기·OS 조합은 미검증입니다.
 - iOS 이벤트 합성과 Android 미러링은 비공개 API를 사용해 OS 업데이트에 영향을 받을 수 있습니다.
 - 무료 Apple ID의 iOS 프로비저닝은 7일 후 만료됩니다. 무인 자동 갱신은 미검증입니다.
 - macOS 26에서 iOS 캡처 장치가 보이지 않으면 QuickTime의 동영상 녹화 소스 목록을 열어야 할 수 있습니다.
-  재연결·재부팅 후 자동 인식은 미검증입니다. [미러링 안내](./mirror-helper/README.md)를 참고하세요.
+재연결·재부팅 후 자동 인식은 미검증입니다. [미러링 안내](./mirror-helper/README.md)를 참고하세요.
 - Android의 `FLAG_SECURE` 화면은 미러링할 수 없습니다.
 - Android에서 다른 UiAutomation 기반 도구와 동시에 제어할 수 없습니다.
 - 단일 서버·소규모 기기 운영을 위한 학습 구현입니다. 분산 테스트 큐와 다중 서버 운영은 포함하지 않습니다.
+
