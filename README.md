@@ -192,11 +192,11 @@ scripts/daemon.sh uninstall
 ## 지원 범위와 제약
 
 - 실기기 확인 범위는 iPhone 14 Pro Max(iOS 26.6.1), ZFold8(Android 17)입니다.
-다른 기기·OS 조합은 미검증입니다.
+  다른 기기·OS 조합은 미검증입니다.
 - iOS 이벤트 합성과 Android 미러링은 비공개 API를 사용해 OS 업데이트에 영향을 받을 수 있습니다.
 - 무료 Apple ID의 iOS 프로비저닝은 7일 후 만료됩니다. 무인 자동 갱신은 미검증입니다.
 - macOS 26에서 iOS 캡처 장치가 보이지 않으면 QuickTime의 동영상 녹화 소스 목록을 열어야 할 수 있습니다.
-재연결·재부팅 후 자동 인식은 미검증입니다. [미러링 안내](./mirror-helper/README.md)를 참고하세요.
+  재연결·재부팅 후 자동 인식은 미검증입니다. [미러링 안내](./mirror-helper/README.md)를 참고하세요.
 - Android의 `FLAG_SECURE` 화면은 미러링할 수 없습니다.
 - Android에서 다른 UiAutomation 기반 도구와 동시에 제어할 수 없습니다.
 - 단일 서버·소규모 기기 운영을 위한 학습 구현입니다. 분산 테스트 큐와 다중 서버 운영은 포함하지 않습니다.
