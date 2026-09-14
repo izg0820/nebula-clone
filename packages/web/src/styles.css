@@ -241,26 +241,57 @@ body {
 }
 
 /* ── 스크린 패널 ───────────────────────────── */
-.screen-panel { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.screen-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  width: 100%;
+  /* 도구 막대·입력 줄이 화면(캔버스) 폭을 따라가도록 패널에서 한 번만 제한 */
+  max-width: 480px;
+}
 
 .screen-toolbar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  /* 좁아지면 다음 줄로 — nowrap이면 버튼이 찌그러지며 라벨이 두 줄로 깨진다 */
+  flex-wrap: wrap;
+  gap: 8px 10px;
   width: 100%;
-  max-width: 480px;
   background: var(--card);
   border-radius: 16px;
   box-shadow: var(--shadow);
   padding: 12px 16px;
 }
-.screen-toolbar .device-name { font-weight: 700; font-size: 15px; }
-.screen-toolbar .spacer { flex: 1; }
-.stream-state {
-  font-size: 12px;
+.screen-toolbar .device-name {
   font-weight: 700;
+  font-size: 15px;
+  /* 긴 기기명이 버튼을 밀어내지 않게 */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* 남는 폭은 여기서 흡수 — 버튼은 오른쪽 정렬 유지 */
+  margin-left: auto;
+}
+.toolbar-actions .btn {
+  flex-shrink: 0;
+  /* 라벨이 두 줄로 쪼개지면 버튼 높이가 튀어 막대 전체가 깨져 보인다 */
+  white-space: nowrap;
+  font-size: 13.5px;
+  padding: 9px 12px;
+}
+.stream-state {
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
   border-radius: 999px;
-  padding: 3px 10px;
+  padding: 3px 9px;
   background: var(--bg);
   color: var(--text-2);
 }
@@ -269,8 +300,9 @@ body {
 .stream-state.failed { background: #fdecee; color: var(--red); }
 
 .fps-badge {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
   color: #00a35e;
   background: var(--green-soft);
@@ -307,8 +339,9 @@ body {
     pointer;
 }
 
-.type-row { display: flex; gap: 8px; width: 100%; max-width: 480px; }
-.type-row .input { flex: 1; background: var(--card); }
+.type-row { display: flex; gap: 8px; width: 100%; }
+.type-row .input { flex: 1; min-width: 0; background: var(--card); }
+.type-row .btn { flex-shrink: 0; }
 
 .placeholder { color: var(--muted); text-align: center; }
 .stream-placeholder { padding: 48px 16px; }
@@ -360,7 +393,9 @@ body {
   .header { padding: 0 16px; height: 52px; }
   .header .tagline { display: none; }
   .status-line { padding: 4px 16px 8px; }
-  .screen-toolbar { flex-wrap: wrap; }
+  /* 아주 좁으면 버튼 줄을 통째로 아래로 내리고 폭을 나눠 쓴다 */
+  .toolbar-actions { margin-left: 0; width: 100%; }
+  .toolbar-actions .btn { flex: 1; }
 }
 
 /* 세로가 짧은 창 — 화면 캔버스가 도구 막대를 밀어내지 않게 */

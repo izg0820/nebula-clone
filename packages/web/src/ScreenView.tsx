@@ -493,16 +493,18 @@ export function ScreenView({
           {STREAM_STATE_LABEL[streamState]}
         </span>
         {hasFrame && <span className="fps-badge">{fps} fps</span>}
-        <span className="spacer" />
-        <button className="btn" onClick={handleBack} title={backHint(platform)}>
-          ← 뒤로
-        </button>
-        <button className="btn" onClick={handleHome}>
-          ⌂ 홈
-        </button>
-        <button className="btn danger" disabled={isReleasing} onClick={onRelease}>
-          {releaseLabel(isReleasing)}
-        </button>
+        {/* 버튼은 한 덩어리로 묶어 좁아지면 통째로 다음 줄로 내린다 (라벨이 쪼개지지 않게) */}
+        <div className="toolbar-actions">
+          <button className="btn" onClick={handleBack} title={backHint(platform)}>
+            ← 뒤로
+          </button>
+          <button className="btn" onClick={handleHome}>
+            ⌂ 홈
+          </button>
+          <button className="btn danger" disabled={isReleasing} onClick={onRelease}>
+            {releaseLabel(isReleasing)}
+          </button>
+        </div>
       </div>
 
       {!hasFrame && (
