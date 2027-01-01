@@ -33,11 +33,11 @@ export interface AgentConfig {
   readonly mirrorHelperPath: string;
   /** Controller HTTP 토큰 — 러너(TEST_RUNNER_...)와 클라이언트 헤더에 함께 배선 */
   readonly controllerToken: string | null;
-  /** Android 설정 — adb 미설치 시에만 null (설치돼 있으면 항상 활성) */
+  /** Android 설정 — adb 미설치 또는 NEBULA_ANDROID_ENABLED=false면 null (그 외 항상 활성) */
   readonly android: AndroidEnvConfig | null;
 }
 
-/** Android 환경 설정 (adb 설치돼 있으면 로드, 없으면 null) */
+/** Android 환경 설정 (adb 설치돼 있으면 로드, 없거나 NEBULA_ANDROID_ENABLED=false면 null) */
 export interface AndroidEnvConfig {
   readonly adbPath: string;
   /** 러너 APK 경로 — 미지정 시 레포 빌드 산출물 기본값 (제어 항상 활성) */
@@ -324,8 +324,17 @@ function resolveAdbPath(env: NodeJS.ProcessEnv): string | null {
   return null;
 }
 
-/** Android 설정 로드 — adb가 있으면 항상 활성 (별도 켜기 플래그 없음), 없으면 null */
+/**
+ * Android 설정 로드 — adb가 있으면 항상 활성 (별도 켜기 플래그 없음), 없으면 null.
+ * NEBULA_ANDROID_ENABLED=false는 adb가 있어도 끄는 명시 수단 (가짜 기기 모드용) — adb 경로 검사 전 판정.
+ * true·false 외의 값은 즉시 실패 (끄려던 오타가 조용히 활성으로 넘어가는 것 방지)
+ */
 export function parseAndroidConfig(env: NodeJS.ProcessEnv): AndroidEnvConfig | null {
+  const enabled = env.NEBULA_ANDROID_ENABLED?.trim();
+  if (enabled === 'false') return null;
+  if (enabled && enabled !== 'true') {
+    throw new Error(`NEBULA_ANDROID_ENABLED는 true 또는 false여야 함: ${enabled}`);
+  }
   const adbPath = resolveAdbPath(env);
   if (!adbPath) return null;
 

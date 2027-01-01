@@ -82,7 +82,7 @@ function createStreamManager(
   });
 }
 
-/** 발견 소스 구성 — iOS는 항상, Android는 adb가 설치돼 있으면 (config.android) */
+/** 발견 소스 구성 — iOS는 항상, Android는 config.android가 있으면 (adb 설치 + 끄기 플래그 없음) */
 function createDiscoverySources(config: ReturnType<typeof loadConfig>): DiscoverySource[] {
   const sources: DiscoverySource[] = [new IosDiscoverySource()];
   if (config.android) {
@@ -91,7 +91,7 @@ function createDiscoverySources(config: ReturnType<typeof loadConfig>): Discover
   return sources;
 }
 
-/** Android 러너 수퍼바이저 — adb 있으면 항상 (config.android는 adb 없을 때만 null) */
+/** Android 러너 수퍼바이저 — config.android가 있으면 항상 (adb 미설치·NEBULA_ANDROID_ENABLED=false면 null) */
 function createAndroidSupervisor(
   config: ReturnType<typeof loadConfig>,
 ): AndroidSupervisor | null {
