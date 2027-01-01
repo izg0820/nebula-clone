@@ -37,8 +37,8 @@ if [ "$mode" = "--fake" ]; then
   blue "가짜 기기 모드 — 수퍼바이저·미러링·Android 비활성"
   export NEBULA_STATIC_DEVICES='[{"id":"fake-1","name":"Fake iPhone","osVersion":"26.0","tags":["fake"]}]'
   export NEBULA_XCODEBUILD_ENABLED=''
-  # adb 경로를 없는 값으로 막아 Android 자동 활성 차단 (config가 adb 없음 → Android 비활성)
-  export NEBULA_ADB_PATH='/nonexistent/adb'
+  # adb가 설치돼 있어도 Android 자동 활성 차단 (없는 adb 경로를 넣으면 config가 오타로 보고 기동 실패)
+  export NEBULA_ANDROID_ENABLED='false'
 else
   # 수퍼바이저(기본 on) 도구 사전 검사 — 없으면 기동 후 재기동 루프만 돌고 원인이 로그에 묻힘.
   # .env에 NEBULA_XCODEBUILD_ENABLED=false를 명시한 수동 러너 모드는 검사 생략

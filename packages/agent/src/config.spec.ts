@@ -1,4 +1,4 @@
-import { loadConfig, parseStaticDevices, sanitizeAgentId } from './config';
+import { loadConfig, parseAndroidConfig, parseStaticDevices, sanitizeAgentId } from './config';
 
 describe('loadConfig', () => {
   const VALID_ENV = {
@@ -102,5 +102,30 @@ describe('sanitizeAgentId', () => {
     expect(sanitizeAgentId('Austin의.MacBook Pro')).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(sanitizeAgentId('a'.repeat(100))).toHaveLength(64);
     expect(sanitizeAgentId('')).toBe('agent');
+  });
+});
+
+describe('parseAndroidConfig', () => {
+  test('NEBULA_ANDROID_ENABLED=false면 adb 유무·경로와 무관하게 비활성', () => {
+    expect(parseAndroidConfig({ NEBULA_ANDROID_ENABLED: 'false', PATH: process.env.PATH })).toBeNull();
+    // 명시 경로가 잘못돼 있어도 검사 자체를 건너뜀 (가짜 기기 모드가 .env 값에 막히지 않게)
+    expect(
+      parseAndroidConfig({ NEBULA_ANDROID_ENABLED: 'false', NEBULA_ADB_PATH: '/nonexistent/adb' }),
+    ).toBeNull();
+  });
+
+  test('NEBULA_ANDROID_ENABLED가 true·false가 아니면 실패 (오타가 조용히 활성으로 넘어가지 않게)', () => {
+    expect(() => parseAndroidConfig({ NEBULA_ANDROID_ENABLED: 'off' })).toThrow(
+      /NEBULA_ANDROID_ENABLED/,
+    );
+    expect(() => parseAndroidConfig({ NEBULA_ANDROID_ENABLED: 'False' })).toThrow(
+      /NEBULA_ANDROID_ENABLED/,
+    );
+  });
+
+  test('명시한 adb 경로가 실행 불가면 즉시 실패 (오타 조기 발견)', () => {
+    expect(() => parseAndroidConfig({ NEBULA_ADB_PATH: '/nonexistent/adb' })).toThrow(
+      /NEBULA_ADB_PATH/,
+    );
   });
 });
