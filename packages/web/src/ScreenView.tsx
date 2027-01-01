@@ -228,6 +228,52 @@ class H264Player {
   }
 }
 
+/** 화면 크기(pt) 요청기 */
+export interface ScreenSizeRequester {
+  /** 크기 요청 — 진행 중인 요청이 있으면 무시 */
+  request(): void;
+  /** 이후 요청·응답 무시 */
+  stop(): void;
+}
+
+/**
+ * 화면 크기(pt) 요청기 생성 — 실패해도 다음 request()로 다시 요청 가능.
+ * 타이머 자동 재시도는 두지 않음: 서버가 명령마다 점유 TTL을 갱신해 방치된 탭이 기기를 계속 붙잡게 됨.
+ * 재요청은 사용자 입력 시점에만 (점유 갱신이 실제 활동과 일치)
+ * @param fetchSize 크기 조회
+ * @param onSize 확보한 크기 전달
+ * @param onFailure 오류 전달
+ * @return 요청기
+ */
+export function createScreenSizeRequester(
+  fetchSize: () => Promise<ScreenSize>,
+  onSize: (size: ScreenSize) => void,
+  onFailure: (error: unknown) => void,
+): ScreenSizeRequester {
+  let isActive = true;
+  let isPending = false;
+
+  return {
+    request() {
+      if (!isActive || isPending) return;
+      isPending = true;
+      fetchSize().then(
+        (size) => {
+          isPending = false;
+          if (isActive) onSize(size);
+        },
+        (error: unknown) => {
+          isPending = false;
+          if (isActive) onFailure(error);
+        },
+      );
+    },
+    stop() {
+      isActive = false;
+    },
+  };
+}
+
 /** 기기 화면 뷰 — 서버 릴레이 스트림(H.264 WebCodecs) 표시, 클릭=탭 */
 export function ScreenView({
   api,
@@ -248,8 +294,9 @@ export function ScreenView({
   /** 전송 중 중복 입력 방지 */
   const [isSending, setIsSending] = useState(false);
   const textFieldId = useId();
-  /** 탭 좌표 환산용 pt 크기 — H.264 프레임은 px 단위라 점유 직후 스크린샷 1회로 확보 */
+  /** 탭 좌표 환산용 pt 크기 — H.264 프레임은 px 단위라 점유 직후 스크린샷으로 확보 (실패 시 입력 때 재요청) */
   const [screenPt, setScreenPt] = useState<ScreenSize | null>(null);
+  const screenSizeRequesterRef = useRef<ScreenSizeRequester | null>(null);
   const [text, setText] = useState('');
   const [fps, setFps] = useState(0);
   const frameCountRef = useRef(0);
@@ -278,18 +325,21 @@ export function ScreenView({
   );
 
   // pt 크기 확보 — H.264 프레임은 px 단위라 탭 좌표 환산에 pt가 별도로 필요
+  // 첫 요청이 실패하면(기기 오프라인·러너 재기동) 이후 탭·스와이프·뒤로 입력 때 다시 요청
   useEffect(() => {
-    let isActive = true;
-    api
-      .screenshot({ deviceId, occupantId })
-      .then((result) => {
-        if (isActive) setScreenPt({ width: result.coordWidth, height: result.coordHeight });
-      })
-      .catch((error: unknown) => {
-        if (isActive) handleActionError('화면 크기 확인 실패', error);
-      });
+    const requester = createScreenSizeRequester(
+      () =>
+        api
+          .screenshot({ deviceId, occupantId })
+          .then((result) => ({ width: result.coordWidth, height: result.coordHeight })),
+      setScreenPt,
+      (error) => handleActionError('화면 크기 확인 실패', error),
+    );
+    screenSizeRequesterRef.current = requester;
+    requester.request();
     return () => {
-      isActive = false;
+      requester.stop();
+      screenSizeRequesterRef.current = null;
     };
   }, [api, deviceId, occupantId, handleActionError]);
 
@@ -405,6 +455,7 @@ export function ScreenView({
       pointerStartRef.current = null;
       if (!screenPt) {
         onError('화면 크기 정보 대기 중 — 잠시 후 다시 시도');
+        screenSizeRequesterRef.current?.request();
         return;
       }
 
@@ -464,7 +515,10 @@ export function ScreenView({
         .catch((error: unknown) => handleActionError('뒤로가기 실패', error));
       return;
     }
-    if (!screenPt) return;
+    if (!screenPt) {
+      screenSizeRequesterRef.current?.request();
+      return;
+    }
     const midY = Math.round(screenPt.height / 2);
     api
       .swipe(
